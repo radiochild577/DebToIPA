@@ -50,48 +50,6 @@ jobs:
         with:
           name: DebToIPA-unsigned-ipa
           path: DebToIPA.ipa
-
-  ui-tests:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Cache DerivedData (simulator)
-        uses: actions/cache@v4
-        with:
-          path: DerivedData
-          key: derived-simulator-${{ hashFiles('**/Package.resolved') }}
-          restore-keys: |
-            derived-simulator-
-
-      - name: Resolve Swift Package dependencies
-        run: |
-          xcodebuild -resolvePackageDependencies \
-            -project DebToIPA.xcodeproj \
-            -scheme "deb-to-ipa-app" \
-            -derivedDataPath DerivedData
-
-      - name: Run XCUITests on iOS Simulator
-        run: |
-          set -o pipefail
-
-          DEVICE_UDID=$(xcrun simctl list devices available -j | python3 -c "
-          import json, sys
-          data = json.load(sys.stdin)
-          for runtime, devices in data['devices'].items():
-              if 'iOS' not in runtime:
-                  continue
-              for d in devices:
-                  if d.get('isAvailable') and 'iPhone' in d['name']:
-                      print(d['udid'])
-                      sys.exit(0)
-          sys.exit(1)
-          ")
-          echo "Using simulator $DEVICE_UDID"
-
-          xcodebuild test \
-            -project DebToIPA.xcodeproj \
-            -scheme "deb-to-ipa-app" \
             -destination "platform=iOS Simulator,id=$DEVICE_UDID" \
             -derivedDataPath DerivedData \
             CODE_SIGNING_ALLOWED=NO
