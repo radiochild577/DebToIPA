@@ -50,6 +50,3 @@ jobs:
         with:
           name: DebToIPA-unsigned-ipa
           path: DebToIPA.ipa
-            -destination "platform=iOS Simulator,id=$DEVICE_UDID" \
-            -derivedDataPath DerivedData \
-            CODE_SIGNING_ALLOWED=NO
