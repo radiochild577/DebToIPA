@@ -13,11 +13,10 @@ struct DebToIPAView: View {
     @State private var performCleanup = true
     @State private var statusText = ""
     @State var savedIpas: [SavedIpa] = []
-
     @State private var alertMessage = ""
     @State private var alertTitle = ""
     @State private var showingAlert = false
-    
+
     var body: some View {
         NavigationView {
             List {
@@ -29,13 +28,13 @@ struct DebToIPAView: View {
                         }
                 }
                 .onDelete(perform: delete)
+
                 if converting {
                     HStack {
                         Spacer()
                         VStack(alignment: .center) {
                             ProgressView()
                                 .padding(8)
-                                
                             Text(statusText)
                                 .foregroundColor(.secondary)
                                 .font(.caption)
@@ -59,8 +58,11 @@ struct DebToIPAView: View {
             allowedContentTypes: [.init(filenameExtension: "deb")!],
             allowsMultipleSelection: false
         ) { result in
-            guard let url = try? result.get().first else { alert("Couldn't get url of file. Did you select it?"); return }
-            convert(url: url)
+            guard let picked = try? result.get().first else {
+                alert("Couldn't get url of file. Did you select it?")
+                return
+            }
+            importAndConvert(picked)
         }
         .alert(isPresented: $showingAlert) {
             Alert(
@@ -72,12 +74,49 @@ struct DebToIPAView: View {
             loadSavedIpas()
         }
     }
-    
+
+    /// Copies the security-scoped URL returned by `.fileImporter` into our own
+    /// sandbox while access is still held, then converts that stable local copy.
+    ///
+    /// We deliberately do NOT treat a `false` return from
+    /// `startAccessingSecurityScopedResource()` as failure. It also returns
+    /// `false` when the file is already reachable (iCloud / file-provider files,
+    /// or files inside our own container), which made every import fail with a
+    /// bogus "No permission to view the file" error.
+    func importAndConvert(_ picked: URL) {
+        let scoped = picked.startAccessingSecurityScopedResource()
+        defer { if scoped { picked.stopAccessingSecurityScopedResource() } }
+
+        // NOTE: intentionally NOT the system temp dir. `DebToIPA.convert` calls
+        // `cleanup()`, which wipes everything in `FileManager.default.temporaryDirectory`,
+        // so a copy stored there would be deleted before it is read.
+        let importsDir = FileManager.default
+            .urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Imports", isDirectory: true)
+        try? FileManager.default.createDirectory(at: importsDir, withIntermediateDirectories: true)
+
+        let localURL = importsDir.appendingPathComponent(picked.lastPathComponent)
+        try? FileManager.default.removeItem(at: localURL)
+        do {
+            try FileManager.default.copyItem(at: picked, to: localURL)
+        } catch {
+            alert("Couldn't read the imported file: \(error.localizedDescription)")
+            return
+        }
+
+        convert(url: localURL)
+    }
+
     func convert(url: URL) {
         converting = true
         DispatchQueue.global(qos: .userInitiated).async {
+            // Hold access for the whole conversion. A `false` result here is NOT
+            // a permission error, so we only balance the stop call when the start
+            // actually succeeded.
+            let accessed = url.startAccessingSecurityScopedResource()
+            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+
             do {
-                guard url.startAccessingSecurityScopedResource() else { throw ConversionError.noPermission }
                 let ipa = try DebToIPA.convert(url, statusUpdate: { message in
                     DispatchQueue.main.async {
                         statusText = message
@@ -110,14 +149,12 @@ struct DebToIPAView: View {
                     }
                 }
             }
-            url.stopAccessingSecurityScopedResource()
-
             DispatchQueue.main.async {
                 converting = false
             }
         }
     }
-    
+
     func share(_ url: URL) {
         // Share
         let shareActivity = UIActivityViewController(activityItems: [url], applicationActivities: nil)
@@ -125,7 +162,7 @@ struct DebToIPAView: View {
             shareActivity.popoverPresentationController?.sourceView = vc.view
             shareActivity.popoverPresentationController?.sourceRect = CGRect(x: UIScreen.main.bounds.width / 2, y: UIScreen.main.bounds.height, width: 0, height: 0)
             shareActivity.popoverPresentationController?.permittedArrowDirections = UIPopoverArrowDirection.down
-            shareActivity.completionWithItemsHandler = { (type,completed, returnedItems, activityError) in
+            shareActivity.completionWithItemsHandler = { (type, completed, returnedItems, activityError) in
                 statusText = "Done."
                 if performCleanup {
                     do {
@@ -140,8 +177,7 @@ struct DebToIPAView: View {
             }
         }
     }
-    
-    
+
     func delete(at offsets: IndexSet) {
         guard let index = offsets.first else { return }
         if let url = savedIpas[index].url {
@@ -150,15 +186,17 @@ struct DebToIPAView: View {
         savedIpas.remove(at: index)
         saveIpas()
     }
+
     func saveIpas() {
         guard let data = try? JSONEncoder().encode(savedIpas) else { return }
         UserDefaults.standard.set(data, forKey: "savedIpas")
     }
+
     func loadSavedIpas() {
         guard let data = UserDefaults.standard.data(forKey: "savedIpas") else { return }
         savedIpas = (try? JSONDecoder().decode([SavedIpa].self, from: data)) ?? []
     }
-    
+
     func alert(_ message: String, title: String = "Error") {
         alertTitle = title
         alertMessage = message
@@ -174,7 +212,7 @@ struct DebToIPAView_Previews: PreviewProvider {
 
 struct SavedIpaCellView: View {
     var savedIpa: SavedIpa
-    
+
     var body: some View {
         HStack {
             VStack(alignment: .leading) {
